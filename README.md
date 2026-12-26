@@ -1,17 +1,16 @@
-# onda
+# Onda
 
-A new Flutter project.
+Reproductor de música offline para Android hecho con **Flutter** y **NewPipeExtractor** (Kotlin).
 
-## Getting Started
+## Características
+- Búsqueda de canciones/vídeos y pegado directo de enlaces de YouTube.
+- Descargas concurrentes con progreso en tiempo real y soporte para **Opus (WebM)** y **M4A (AAC)**.
+- Playlists locales e importación/sincronización de playlists de YouTube con confirmación manual.
+- Cola de reproducción editable (reordenar arrastrando, añadir a la cola, reproducir a continuación y quitar).
+- Gestión de almacenamiento con cuota configurable (`StatFs`), desglose de uso y limpieza de temporales/huérfanos.
+- Borrado individual y masivo de descargas.
 
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Compilación
+```bash
+flutter pub get
+flutter build apk --releas

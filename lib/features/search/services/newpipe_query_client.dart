@@ -1,0 +1,98 @@
+import 'package:flutter/services.dart';
+
+import '../models/resolved_audio_stream.dart';
+import '../models/search_result.dart';
+
+class NewPipeQueryException implements Exception {
+  const NewPipeQueryException(this.code, this.message);
+
+  final String code;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class NewPipeQueryClient {
+  NewPipeQueryClient({MethodChannel? channel})
+      : _channel = channel ?? const MethodChannel('com.pablo.onda/extractor');
+
+  final MethodChannel _channel;
+
+  Future<List<SearchResultItem>> search(
+    String query, {
+    bool musicOnly = true,
+    int limit = 20,
+  }) async {
+    try {
+      final rawList = await _channel.invokeListMethod<Object?>(
+        'search',
+        <String, Object>{
+          'query': query.trim(),
+          'musicOnly': musicOnly,
+          'limit': limit,
+        },
+      );
+      if (rawList == null) return const [];
+
+      final items = <SearchResultItem>[];
+      for (final entry in rawList) {
+        if (entry is Map<Object?, Object?>) {
+          final item = SearchResultItem.fromMap(entry, isMusic: musicOnly);
+          if (item.videoId.isNotEmpty && item.url.isNotEmpty) {
+            items.add(item);
+          }
+        }
+      }
+      return List.of(items, growable: false);
+    } on PlatformException catch (e) {
+      throw NewPipeQueryException(
+        e.code,
+        e.message ?? 'Error al buscar en YouTube.',
+      );
+    }
+  }
+
+  Future<ResolvedAudioStream> resolveAudioStream(
+    String url, {
+    String preferredCodec = 'opus',
+  }) async {
+    try {
+      final rawMap = await _channel.invokeMapMethod<Object?, Object?>(
+        'resolveAudioStream',
+        <String, Object>{
+          'url': url.trim(),
+          'preferredCodec': preferredCodec,
+        },
+      );
+      if (rawMap == null) {
+        throw const NewPipeQueryException(
+          'EMPTY_RESPONSE',
+          'No se recibieron datos del stream de audio.',
+        );
+      }
+      final stream = ResolvedAudioStream.fromMap(rawMap);
+      if (stream.streamUrl.isEmpty) {
+        throw const NewPipeQueryException(
+          'EMPTY_STREAM',
+          'No se encontró URL directa para descargar el audio.',
+        );
+      }
+      return stream;
+    } on PlatformException catch (e) {
+      throw NewPipeQueryException(
+        e.code,
+        e.message ?? 'Error al resolver el stream de audio.',
+      );
+    }
+  }
+
+  static bool isYouTubeUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || !uri.hasScheme || !uri.hasAuthority) return false;
+    final host = uri.host.toLowerCase();
+    return host == 'youtu.be' ||
+        host.endsWith('youtube.com') ||
+        host.endsWith('youtube-nocookie.com');
+  }
+}

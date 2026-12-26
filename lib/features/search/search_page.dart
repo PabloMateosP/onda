@@ -396,7 +396,7 @@ class _ConnectionBadge extends StatelessWidget {
   }
 }
 
-class _DownloadsBanner extends StatelessWidget {
+class _DownloadsBanner extends StatefulWidget {
   const _DownloadsBanner({
     required this.tasks,
     required this.onCancel,
@@ -410,96 +410,234 @@ class _DownloadsBanner extends StatelessWidget {
   final void Function(String videoId) onDismiss;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A221D),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final task in tasks)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          task.item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _statusLabel(task),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: task.status == DownloadTaskStatus.failed
-                                ? Colors.redAccent
-                                : const Color(0xFFB3B3B3),
-                          ),
-                        ),
-                        if (task.isActive) ...[
-                          const SizedBox(height: 4),
-                          LinearProgressIndicator(
-                            value: task.progress,
-                            minHeight: 3,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (task.isActive)
-                    IconButton(
-                      tooltip: 'Cancelar',
-                      onPressed: () => onCancel(task.item.videoId),
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    )
-                  else ...[
-                    IconButton(
-                      tooltip: 'Reintentar',
-                      onPressed: () => onRetry(task.item),
-                      icon: const Icon(Icons.refresh_rounded, size: 20),
-                    ),
-                    IconButton(
-                      tooltip: 'Ocultar',
-                      onPressed: () => onDismiss(task.item.videoId),
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+  State<_DownloadsBanner> createState() => _DownloadsBannerState();
+}
 
-  String _statusLabel(DownloadTaskState task) {
+class _DownloadsBannerState extends State<_DownloadsBanner> {
+  bool _expanded = false;
+
+  static int _priority(DownloadTaskStatus status) => switch (status) {
+        DownloadTaskStatus.downloading => 0,
+        DownloadTaskStatus.resolving => 1,
+        DownloadTaskStatus.retrying => 2,
+        DownloadTaskStatus.failed => 3,
+        DownloadTaskStatus.queued => 4,
+        DownloadTaskStatus.completed => 5,
+      };
+
+  static String _statusLabel(DownloadTaskState task) {
     return switch (task.status) {
       DownloadTaskStatus.queued => 'En cola...',
       DownloadTaskStatus.resolving => 'Resolviendo audio...',
-      DownloadTaskStatus.retrying =>
-        'Reintentando (${task.retryCount}/3)...',
+      DownloadTaskStatus.retrying => 'Reintentando (${task.retryCount}/3)...',
       DownloadTaskStatus.downloading => task.totalBytes > 0
           ? '${StorageManager.formatBytes(task.receivedBytes)} / ${StorageManager.formatBytes(task.totalBytes)}'
           : 'Descargando ${StorageManager.formatBytes(task.receivedBytes)}',
       DownloadTaskStatus.failed => task.errorMessage ?? 'Error de descarga',
       DownloadTaskStatus.completed => 'Completada',
     };
+  }
+
+  Widget _buildTaskRow(DownloadTaskState task) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  task.item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _statusLabel(task),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: task.status == DownloadTaskStatus.failed
+                        ? Colors.redAccent
+                        : const Color(0xFFB3B3B3),
+                  ),
+                ),
+                if (task.isActive) ...[
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(
+                    value: task.progress,
+                    minHeight: 3,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (task.isActive)
+            IconButton(
+              tooltip: 'Cancelar',
+              onPressed: () => widget.onCancel(task.item.videoId),
+              icon: const Icon(Icons.close_rounded, size: 20),
+            )
+          else ...[
+            IconButton(
+              tooltip: 'Reintentar',
+              onPressed: () => widget.onRetry(task.item),
+              icon: const Icon(Icons.refresh_rounded, size: 20),
+            ),
+            IconButton(
+              tooltip: 'Ocultar',
+              onPressed: () => widget.onDismiss(task.item.videoId),
+              icon: const Icon(Icons.close_rounded, size: 18),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = List<DownloadTaskState>.of(widget.tasks)
+      ..sort((a, b) => _priority(a.status).compareTo(_priority(b.status)));
+
+    var activeCount = 0;
+    var queuedCount = 0;
+    var failedCount = 0;
+    DownloadTaskState? topActive;
+
+    for (final t in sorted) {
+      switch (t.status) {
+        case DownloadTaskStatus.downloading:
+        case DownloadTaskStatus.resolving:
+        case DownloadTaskStatus.retrying:
+          activeCount++;
+          topActive ??= t;
+        case DownloadTaskStatus.queued:
+          queuedCount++;
+        case DownloadTaskStatus.failed:
+          failedCount++;
+        case DownloadTaskStatus.completed:
+          break;
+      }
+    }
+
+    final summaryParts = <String>[
+      if (activeCount > 0)
+        '$activeCount ${activeCount == 1 ? 'activa' : 'activas'}',
+      if (queuedCount > 0) '$queuedCount en cola',
+      if (failedCount > 0)
+        '$failedCount ${failedCount == 1 ? 'error' : 'errores'}',
+    ];
+    final summary = summaryParts.isEmpty
+        ? '${sorted.length} descargas'
+        : summaryParts.join(' · ');
+
+    final single = sorted.length == 1;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: const Color(0xFF1A221D),
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (single)
+                _buildTaskRow(sorted.first)
+              else ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _expanded = !_expanded),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          activeCount > 0
+                              ? Icons.downloading_rounded
+                              : failedCount > 0
+                                  ? Icons.error_outline_rounded
+                                  : Icons.schedule_rounded,
+                          size: 18,
+                          color: activeCount > 0
+                              ? const Color(0xFF1DB954)
+                              : failedCount > 0
+                                  ? Colors.redAccent
+                                  : const Color(0xFFB3B3B3),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            summary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          _expanded ? 'Ocultar' : 'Ver',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1DB954),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          _expanded
+                              ? Icons.keyboard_arrow_up_rounded
+                              : Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                          color: const Color(0xFF1DB954),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (!_expanded && topActive != null) _buildTaskRow(topActive),
+                if (_expanded) ...[
+                  const Divider(height: 8, color: Color(0xFF2B352E)),
+                  if (sorted.length <= 3)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final task in sorted) _buildTaskRow(task),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      height: 220,
+                      child: ListView.builder(
+                        itemCount: sorted.length,
+                        itemBuilder: (_, index) => _buildTaskRow(sorted[index]),
+                      ),
+                    ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -1,3 +1,4 @@
+import 'widgets/queue_sheet.dart';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
@@ -15,15 +16,6 @@ class NowPlayingPage extends ConsumerStatefulWidget {
 
 class _NowPlayingPageState extends ConsumerState<NowPlayingPage> {
   double? _dragValueMs;
-
-  void _showQueueSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF1E1E1E),
-      showDragHandle: true,
-      builder: (_) => const _QueueSheetContent(),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +87,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage> {
         actions: [
           IconButton(
             tooltip: 'Ver cola',
-            onPressed: () => _showQueueSheet(context),
+            onPressed: () => showOndaQueueSheet(context),
             icon: const Icon(Icons.queue_music_rounded),
           ),
         ],
@@ -273,7 +265,7 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage> {
               ),
               const SizedBox(height: 8),
               TextButton.icon(
-                onPressed: () => _showQueueSheet(context),
+                onPressed: () => showOndaQueueSheet(context),
                 icon: const Icon(Icons.queue_music_rounded, size: 18),
                 label: Text(
                   'Cola (${queue.length}) · '
@@ -329,72 +321,3 @@ class _LargeArtwork extends StatelessWidget {
   }
 }
 
-class _QueueSheetContent extends ConsumerWidget {
-  const _QueueSheetContent();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final queue = ref.watch(queueProvider).asData?.value ?? const <MediaItem>[];
-    final currentIndex =
-        ref.watch(playbackStateProvider).asData?.value.queueIndex;
-    final handler = ref.read(audioHandlerProvider);
-
-    return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-            child: Row(
-              children: [
-                Text(
-                  'Cola de reproducción (${queue.length})',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: ListView.builder(
-              shrinkWrap: true,
-              itemCount: queue.length,
-              itemBuilder: (context, index) {
-                final item = queue[index];
-                final active = index == currentIndex;
-                return ListTile(
-                  leading: Icon(
-                    active
-                        ? Icons.graphic_eq_rounded
-                        : Icons.music_note_rounded,
-                    color: active ? const Color(0xFF1DB954) : Colors.white54,
-                  ),
-                  title: Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: active ? const Color(0xFF1DB954) : Colors.white,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-                    ),
-                  ),
-                  subtitle: Text(
-                    item.artist ?? 'Desconocido',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () {
-                    handler.skipToQueueItem(index);
-                    Navigator.of(context).pop();
-                  },
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

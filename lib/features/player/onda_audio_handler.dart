@@ -110,6 +110,81 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await _player.play();
   }
 
+  Future<void> moveQueueItem(int oldIndex, int newIndex) async {
+    final items = List<MediaItem>.from(queue.value);
+    if (oldIndex < 0 || oldIndex >= items.length) return;
+    if (newIndex < 0 || newIndex >= items.length || oldIndex == newIndex) {
+      return;
+    }
+
+    final item = items.removeAt(oldIndex);
+    items.insert(newIndex, item);
+
+    if (oldIndex < _player.sequence.length &&
+        newIndex < _player.sequence.length) {
+      await _player.moveAudioSource(oldIndex, newIndex);
+    }
+    queue.add(items);
+    _broadcastState(_player.playbackEvent);
+  }
+
+  @override
+  Future<void> removeQueueItemAt(int index) async {
+    final items = List<MediaItem>.from(queue.value);
+    if (index < 0 || index >= items.length) return;
+    if (items.length == 1) {
+      await clearQueue();
+      return;
+    }
+
+    final activeIndex = _player.currentIndex;
+    final removingActive = activeIndex == index;
+    final wasPlaying = _player.playing;
+
+    items.removeAt(index);
+    if (index < _player.sequence.length) {
+      await _player.removeAudioSourceAt(index);
+    }
+    queue.add(items);
+
+    final nextIndex = _player.currentIndex;
+    if (nextIndex != null && nextIndex >= 0 && nextIndex < items.length) {
+      mediaItem.add(items[nextIndex]);
+    } else {
+      mediaItem.add(items.isNotEmpty ? items.first : null);
+    }
+
+    if (removingActive && !wasPlaying) {
+      await _player.pause();
+    }
+    _broadcastState(_player.playbackEvent);
+  }
+
+  Future<void> addTrackToQueue(
+    MediaItem item, {
+    bool playNext = false,
+  }) async {
+    final rawPath = item.extras?['localPath'] as String?;
+    if (rawPath == null || rawPath.isEmpty || !File(rawPath).existsSync()) {
+      return;
+    }
+    if (queue.value.isEmpty) {
+      await playQueue([item], initialIndex: 0);
+      return;
+    }
+
+    final source = AudioSource.file(rawPath, tag: item);
+    final items = List<MediaItem>.from(queue.value);
+    final insertIndex = playNext
+        ? ((_player.currentIndex ?? -1) + 1).clamp(0, items.length)
+        : items.length;
+
+    await _player.insertAudioSource(insertIndex, source);
+    items.insert(insertIndex, item);
+    queue.add(items);
+    _broadcastState(_player.playbackEvent);
+  }
+
   Future<void> clearQueue() async {
     await stop();
     await _player.clearAudioSources();

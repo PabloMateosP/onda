@@ -294,6 +294,33 @@ class LibraryPage extends ConsumerWidget {
                       onTap: () => _playFromList(context, ref, tracks, i),
                       onAddToPlaylist: () =>
                           _showAddToPlaylistSheet(context, ref, tracks[i]),
+                      onPlayNext: () async {
+                        await ref.read(audioHandlerProvider).addTrackToQueue(
+                              trackToMediaItem(tracks[i]),
+                              playNext: true,
+                            );
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'A continuación: "${tracks[i].title}"',
+                            ),
+                          ),
+                        );
+                      },
+                      onAddToQueue: () async {
+                        await ref.read(audioHandlerProvider).addTrackToQueue(
+                              trackToMediaItem(tracks[i]),
+                            );
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Añadida a la cola: "${tracks[i].title}"',
+                            ),
+                          ),
+                        );
+                      },
                       onDelete: () =>
                           _confirmAndDeleteTrack(context, ref, tracks[i]),
                     ),
@@ -320,6 +347,8 @@ class _TrackTile extends StatelessWidget {
     required this.isActive,
     required this.onTap,
     required this.onAddToPlaylist,
+    required this.onPlayNext,
+    required this.onAddToQueue,
     required this.onDelete,
   });
 
@@ -327,6 +356,8 @@ class _TrackTile extends StatelessWidget {
   final bool isActive;
   final VoidCallback onTap;
   final VoidCallback onAddToPlaylist;
+  final VoidCallback onPlayNext;
+  final VoidCallback onAddToQueue;
   final VoidCallback onDelete;
 
   @override
@@ -369,10 +400,34 @@ class _TrackTile extends StatelessWidget {
       trailing: PopupMenuButton<String>(
         tooltip: 'Opciones',
         onSelected: (action) {
+          if (action == 'play_next') onPlayNext();
+          if (action == 'queue') onAddToQueue();
           if (action == 'playlist') onAddToPlaylist();
           if (action == 'delete') onDelete();
         },
         itemBuilder: (_) => const [
+          PopupMenuItem<String>(
+            value: 'play_next',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.queue_play_next_rounded, size: 20),
+                SizedBox(width: 10),
+                Text('Reproducir a continuación'),
+              ],
+            ),
+          ),
+          PopupMenuItem<String>(
+            value: 'queue',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add_to_queue_rounded, size: 20),
+                SizedBox(width: 10),
+                Text('Añadir a la cola'),
+              ],
+            ),
+          ),
           PopupMenuItem<String>(
             value: 'playlist',
             child: Row(

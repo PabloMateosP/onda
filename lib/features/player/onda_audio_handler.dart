@@ -120,11 +120,15 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final item = items.removeAt(oldIndex);
     items.insert(newIndex, item);
 
+    queue.add(items);
     if (oldIndex < _player.sequence.length &&
         newIndex < _player.sequence.length) {
       await _player.moveAudioSource(oldIndex, newIndex);
     }
-    queue.add(items);
+    final activeIndex = _player.currentIndex;
+    if (activeIndex != null && activeIndex >= 0 && activeIndex < items.length) {
+      mediaItem.add(items[activeIndex]);
+    }
     _broadcastState(_player.playbackEvent);
   }
 

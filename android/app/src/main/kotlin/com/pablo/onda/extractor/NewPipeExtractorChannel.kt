@@ -13,6 +13,7 @@ import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import java.io.File
 import java.io.FileOutputStream
@@ -73,6 +74,51 @@ class NewPipeExtractorChannel(
                         val detail = e.message ?: e.javaClass.simpleName
                         mainHandler.post { result.error("SEARCH_ERROR", detail, null) }
                     }
+                }
+            }
+
+            "searchPlaylists" -> {
+                val query = call.argument<String>("query")?.trim().orEmpty()
+                val limit = (call.argument<Int>("limit") ?: 15).coerceIn(1, 30)
+
+                if (query.isEmpty()) {
+                    result.error("INVALID_ARGS", "La búsqueda no puede estar vacía.", null)
+                    return
+                }
+
+                queryExecutor.execute {
+                    try {
+                        val items = executeSearchPlaylists(query, limit)
+                        mainHandler.post { result.success(items) }
+                    } catch (_: ReCaptchaException) {
+                        mainHandler.post {
+                            result.error(
+                                "RECAPTCHA",
+                                "YouTube solicitó verificación (captcha). Inténtalo de nuevo en unos minutos.",
+                                null,
+                            )
+                        }
+                    } catch (e: Exception) {
+                        val detail = e.message ?: e.javaClass.simpleName
+                        mainHandler.post { result.error("PLAYLIST_SEARCH_ERROR", detail, null) }
+                    }
+                }
+            }
+
+            "getSuggestions" -> {
+                val query = call.argument<String>("query")?.trim().orEmpty()
+                val limit = (call.argument<Int>("limit") ?: 8).coerceIn(1, 15)
+
+                if (query.isEmpty()) {
+                    result.success(emptyList<String>())
+                    return
+                }
+
+                queryExecutor.execute {
+                    val suggestions = runCatching {
+                        executeGetSuggestions(query, limit)
+                    }.getOrDefault(emptyList())
+                    mainHandler.post { result.success(suggestions) }
                 }
             }
 

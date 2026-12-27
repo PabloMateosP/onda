@@ -8,6 +8,7 @@ import '../../core/widgets/text_input_dialog.dart';
 import 'models/remote_playlist.dart';
 import 'playlist_detail_page.dart';
 import 'playlists_providers.dart';
+import 'widgets/online_playlist_picker_sheet.dart';
 
 class PlaylistsPage extends ConsumerStatefulWidget {
   const PlaylistsPage({super.key});
@@ -51,15 +52,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
       return;
     }
 
-    final url = await showOndaTextInputDialog(
-      context,
-      title: 'Importar playlist de YouTube',
-      confirmLabel: 'Importar',
-      hintText: 'https://www.youtube.com/playlist?list=...',
-      helperText:
-          'Las canciones no se descargan solas: tú confirmas cuáles bajar.',
-      keyboardType: TextInputType.url,
-    );
+    final url = await showOnlinePlaylistPickerSheet(context);
 
     if (url == null || url.isEmpty || !mounted) return;
 

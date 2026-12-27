@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../../playlists/models/playlist_search_item.dart';
 import '../models/resolved_audio_stream.dart';
 import '../models/search_result.dart';
 
@@ -84,6 +85,63 @@ class NewPipeQueryClient {
         e.code,
         e.message ?? 'Error al resolver el stream de audio.',
       );
+    }
+  }
+
+  Future<List<PlaylistSearchItem>> searchPlaylists(
+    String query, {
+    int limit = 15,
+  }) async {
+    try {
+      final rawList = await _channel.invokeListMethod<Object?>(
+        'searchPlaylists',
+        <String, Object>{
+          'query': query.trim(),
+          'limit': limit,
+        },
+      );
+      if (rawList == null) return const [];
+
+      final items = <PlaylistSearchItem>[];
+      for (final entry in rawList) {
+        if (entry is Map<Object?, Object?>) {
+          final item = PlaylistSearchItem.fromMap(entry);
+          if (item.url.isNotEmpty) {
+            items.add(item);
+          }
+        }
+      }
+      return List.of(items, growable: false);
+    } on PlatformException catch (e) {
+      throw NewPipeQueryException(
+        e.code,
+        e.message ?? 'Error al buscar playlists en YouTube.',
+      );
+    }
+  }
+
+  Future<List<String>> getSuggestions(
+    String query, {
+    int limit = 8,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    try {
+      final rawList = await _channel.invokeListMethod<Object?>(
+        'getSuggestions',
+        <String, Object>{
+          'query': trimmed,
+          'limit': limit,
+        },
+      );
+      if (rawList == null) return const [];
+      return rawList
+          .whereType<String>()
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
     }
   }
 

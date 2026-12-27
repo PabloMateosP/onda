@@ -13,6 +13,7 @@ import '../player/player_providers.dart';
 import '../search/search_providers.dart';
 import 'playlist_repository.dart';
 import 'playlists_providers.dart';
+import 'widgets/online_track_picker_sheet.dart';
 
 class PlaylistDetailPage extends ConsumerStatefulWidget {
   const PlaylistDetailPage({super.key, required this.playlistId});
@@ -144,6 +145,18 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     );
   }
 
+  Future<void> _openOnlinePicker(Playlist playlist) async {
+    final summary = await showOnlineTrackPickerSheet(
+      context,
+      playlistId: playlist.id,
+      playlistName: playlist.name,
+    );
+    if (!mounted || summary == null || summary.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(summary)),
+    );
+  }
+
   Future<void> _showAddLocalSheet(TrackList currentTracks) async {
     final allTracks = ref.read(completedTracksProvider).asData?.value ?? const [];
     final existingIds = currentTracks.map((t) => t.id).toSet();
@@ -245,6 +258,11 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         ),
         backgroundColor: const Color(0xFF121212),
         actions: [
+          IconButton(
+            tooltip: 'Buscar y añadir desde YouTube',
+            onPressed: () => _openOnlinePicker(playlist),
+            icon: const Icon(Icons.search_rounded),
+          ),
           IconButton(
             tooltip: 'Añadir canciones locales',
             onPressed: () => _showAddLocalSheet(tracks),
@@ -422,12 +440,23 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text(
-                        pending.isNotEmpty
-                            ? 'Descarga alguna canción pendiente o añade pistas de tu Biblioteca.'
-                            : 'Esta playlist aún no tiene canciones.\nPulsa el icono superior para añadir música local.',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xFFB3B3B3)),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            pending.isNotEmpty
+                                ? 'Descarga alguna canción pendiente o busca nuevas para añadir.'
+                                : 'Esta playlist aún no tiene canciones.\nBusca online o añade música de tu Biblioteca.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Color(0xFFB3B3B3)),
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton.icon(
+                            onPressed: () => _openOnlinePicker(playlist),
+                            icon: const Icon(Icons.search_rounded),
+                            label: const Text('Buscar canciones online'),
+                          ),
+                        ],
                       ),
                     ),
                   )

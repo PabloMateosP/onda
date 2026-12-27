@@ -261,7 +261,57 @@ class NewPipeExtractorChannel(
             if (results.size >= limit) break
         }
 
+        if (musicOnly && results.isEmpty()) {
+            return executeSearch(query, musicOnly = false, limit = limit)
+        }
+
         return results
+    }
+
+    private fun executeSearchPlaylists(
+        query: String,
+        limit: Int,
+    ): SearchItemList {
+        val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf("playlists"), "")
+        extractor.fetchPage()
+
+        val results = mutableListOf<SearchItemMap>()
+        for (item in extractor.initialPage.items) {
+            if (item !is PlaylistInfoItem) continue
+            if (item.url.isBlank()) continue
+
+            results.add(
+                mapOf(
+                    "playlistId" to extractPlaylistId(item.url),
+                    "url" to item.url,
+                    "title" to item.name.ifBlank { "Playlist sin título" },
+                    "uploader" to item.uploaderName.orEmpty().ifBlank { "Desconocido" },
+                    "streamCount" to item.streamCount,
+                    "thumbnailUrl" to pickBestThumbnail(item.thumbnails),
+                ),
+            )
+            if (results.size >= limit) break
+        }
+        return results
+    }
+
+    private fun executeGetSuggestions(
+        query: String,
+        limit: Int,
+    ): List<String> {
+        val extractor = ServiceList.YouTube.getSuggestionExtractor() ?: return emptyList()
+        return extractor.suggestionList(query)
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(limit)
+            .toList()
+    }
+
+    private fun extractPlaylistId(url: String): String {
+        val match = Regex("[?&]list=([A-Za-z0-9_-]+)").find(url)
+        return match?.groupValues?.get(1) ?: url
     }
 
     private fun executeFetchPlaylist(

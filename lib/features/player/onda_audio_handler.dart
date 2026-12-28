@@ -33,28 +33,38 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     );
 
     _subscriptions.add(
-      _player.currentIndexStream.listen((index) {
-        final items = queue.value;
-        if (index != null && index >= 0 && index < items.length) {
-          mediaItem.add(items[index]);
-        }
+      _player.currentIndexStream.listen((_) {
+        _syncCurrentMediaItem();
+      }),
+    );
+
+    _subscriptions.add(
+      _player.sequenceStateStream.listen((_) {
+        _syncCurrentMediaItem();
+        _broadcastState(_player.playbackEvent);
       }),
     );
 
     _subscriptions.add(
       _player.durationStream.listen((duration) {
-        if (duration == null) return;
-        final current = mediaItem.value;
-        if (current == null || current.duration == duration) return;
+        if (duration == null || duration <= Duration.zero) return;
+        final sourceTag = _player.sequenceState.currentSource?.tag;
+        if (sourceTag is! MediaItem) {
+          _syncCurrentMediaItem(durationOverride: duration);
+          return;
+        }
 
-        final updated = current.copyWith(duration: duration);
         final items = List<MediaItem>.from(queue.value);
         final index = _player.currentIndex;
-        if (index != null && index >= 0 && index < items.length) {
-          items[index] = updated;
+        if (index != null &&
+            index >= 0 &&
+            index < items.length &&
+            items[index].id == sourceTag.id &&
+            items[index].duration != duration) {
+          items[index] = sourceTag.copyWith(duration: duration);
           queue.add(items);
         }
-        mediaItem.add(updated);
+        _syncCurrentMediaItem(durationOverride: duration);
       }),
     );
 
@@ -69,6 +79,43 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         _broadcastState(_player.playbackEvent);
       }),
     );
+  }
+
+  void _syncCurrentMediaItem({Duration? durationOverride}) {
+    final sourceTag = _player.sequenceState.currentSource?.tag;
+    MediaItem? base;
+    if (sourceTag is MediaItem) {
+      base = sourceTag;
+    } else {
+      final items = queue.value;
+      final index = _player.currentIndex;
+      if (index != null && index >= 0 && index < items.length) {
+        base = items[index];
+      }
+    }
+    if (base == null) return;
+
+    final current = mediaItem.value;
+    final resolvedDuration = durationOverride ?? _player.duration;
+    final targetDuration =
+        (resolvedDuration != null && resolvedDuration > Duration.zero)
+            ? resolvedDuration
+            : (current?.id == base.id ? current?.duration : base.duration);
+
+    final updated = base.duration == targetDuration
+        ? base
+        : base.copyWith(duration: targetDuration);
+
+    if (current != null &&
+        current.id == updated.id &&
+        current.title == updated.title &&
+        current.artist == updated.artist &&
+        current.artUri == updated.artUri &&
+        current.duration == updated.duration) {
+      return;
+    }
+
+    mediaItem.add(updated);
   }
 
   Future<void> playQueue(
@@ -116,6 +163,8 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
 
     await _player.play();
+    _syncCurrentMediaItem();
+    _broadcastState(_player.playbackEvent);
   }
 
   Future<void> moveQueueItem(int oldIndex, int newIndex) async {
@@ -133,10 +182,7 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         newIndex < _player.sequence.length) {
       await _player.moveAudioSource(oldIndex, newIndex);
     }
-    final activeIndex = _player.currentIndex;
-    if (activeIndex != null && activeIndex >= 0 && activeIndex < items.length) {
-      mediaItem.add(items[activeIndex]);
-    }
+    _syncCurrentMediaItem();
     _broadcastState(_player.playbackEvent);
   }
 
@@ -159,16 +205,10 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
     queue.add(items);
 
-    final nextIndex = _player.currentIndex;
-    if (nextIndex != null && nextIndex >= 0 && nextIndex < items.length) {
-      mediaItem.add(items[nextIndex]);
-    } else {
-      mediaItem.add(items.isNotEmpty ? items.first : null);
-    }
-
     if (removingActive && !wasPlaying) {
       await _player.pause();
     }
+    _syncCurrentMediaItem();
     _broadcastState(_player.playbackEvent);
   }
 
@@ -233,18 +273,10 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
 
     queue.add(currentQueue);
-    final nextIndex = _player.currentIndex;
-    if (nextIndex != null &&
-        nextIndex >= 0 &&
-        nextIndex < currentQueue.length) {
-      mediaItem.add(currentQueue[nextIndex]);
-    } else {
-      mediaItem.add(currentQueue.isNotEmpty ? currentQueue.first : null);
-    }
-
     if (removingActive && !wasPlaying) {
       await _player.pause();
     }
+    _syncCurrentMediaItem();
     _broadcastState(_player.playbackEvent);
   }
 
@@ -270,6 +302,7 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       await _player.seek(Duration.zero, index: 0);
     }
     await _player.play();
+    _syncCurrentMediaItem();
   }
 
   @override
@@ -300,23 +333,34 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (_player.hasNext) {
       await _player.seekToNext();
     } else if (_player.loopMode == LoopMode.all && queue.value.isNotEmpty) {
-      await _player.seek(Duration.zero, index: 0);
+      final firstIndex = _player.effectiveIndices.isNotEmpty
+          ? _player.effectiveIndices.first
+          : 0;
+      await _player.seek(Duration.zero, index: firstIndex);
     }
+    _syncCurrentMediaItem();
+    _broadcastState(_player.playbackEvent);
   }
 
   @override
   Future<void> skipToPrevious() async {
     if (_player.position > const Duration(seconds: 3)) {
       await _player.seek(Duration.zero);
+      _broadcastState(_player.playbackEvent);
       return;
     }
     if (_player.hasPrevious) {
       await _player.seekToPrevious();
     } else if (_player.loopMode == LoopMode.all && queue.value.isNotEmpty) {
-      await _player.seek(Duration.zero, index: queue.value.length - 1);
+      final lastIndex = _player.effectiveIndices.isNotEmpty
+          ? _player.effectiveIndices.last
+          : queue.value.length - 1;
+      await _player.seek(Duration.zero, index: lastIndex);
     } else {
       await _player.seek(Duration.zero);
     }
+    _syncCurrentMediaItem();
+    _broadcastState(_player.playbackEvent);
   }
 
   @override
@@ -326,6 +370,8 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (!_player.playing) {
       await _player.play();
     }
+    _syncCurrentMediaItem();
+    _broadcastState(_player.playbackEvent);
   }
 
   @override

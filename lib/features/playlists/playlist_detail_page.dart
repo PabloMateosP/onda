@@ -1,3 +1,4 @@
+import '../../core/utils/error_formatter.dart';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
@@ -89,7 +90,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Error al sincronizar: $e'),
+          content: Text('Error al sincronizar: ${formatUserError(e, maxLength: 90)}', maxLines: 2, overflow: TextOverflow.ellipsis),
           backgroundColor: const Color(0xFF7A2323),
         ),
       );

@@ -8,3 +8,6 @@
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.schabi.newpipe.extractor.** { *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Keep audio_service classes intact for media session & notifications
+-keep class com.ryanheise.audioservice.** { *; }

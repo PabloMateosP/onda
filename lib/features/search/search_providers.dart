@@ -1,3 +1,4 @@
+import '../../core/utils/error_formatter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/di/providers.dart';
@@ -150,7 +151,7 @@ class SearchController extends Notifier<SearchUiState> {
       state = state.copyWith(
         isLoading: false,
         results: const <SearchResultItem>[],
-        errorMessage: e.toString(),
+        errorMessage: formatUserError(e),
       );
     }
   }

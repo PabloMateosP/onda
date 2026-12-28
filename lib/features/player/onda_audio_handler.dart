@@ -16,12 +16,20 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration?> get durationStream => _player.durationStream;
 
-  Future<void> _init() async {
-    final session = await AudioSession.instance;
-    await session.configure(const AudioSessionConfiguration.music());
+  void _init() {
+    unawaited(() async {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.music());
+    }());
 
     _subscriptions.add(
       _player.playbackEventStream.listen(_broadcastState),
+    );
+
+    _subscriptions.add(
+      _player.playerStateStream.listen((_) {
+        _broadcastState(_player.playbackEvent);
+      }),
     );
 
     _subscriptions.add(
@@ -362,6 +370,9 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           MediaControl.stop,
         ],
         systemActions: const {
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.stop,
           MediaAction.seek,
           MediaAction.seekForward,
           MediaAction.seekBackward,
@@ -383,7 +394,7 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
-        queueIndex: event.currentIndex,
+        queueIndex: _player.currentIndex,
         repeatMode: switch (_player.loopMode) {
           LoopMode.off => AudioServiceRepeatMode.none,
           LoopMode.one => AudioServiceRepeatMode.one,

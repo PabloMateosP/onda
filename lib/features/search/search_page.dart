@@ -1,3 +1,4 @@
+import '../../core/utils/error_formatter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -58,27 +59,74 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       downloadManagerProvider,
       (prev, next) {
         if (!mounted) return;
+        final isTopRoute = ModalRoute.of(context)?.isCurrent ?? true;
+        if (!isTopRoute) return;
+
+        final messenger = ScaffoldMessenger.of(context);
+        final failedMessages = <String>[];
+        String? lastCompletedTitle;
+
         for (final entry in next.entries) {
           final before = prev?[entry.key]?.status;
           final after = entry.value.status;
           if (before == after) continue;
 
           if (after == DownloadTaskStatus.completed) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Descargada: ${entry.value.item.title}'),
-              ),
-            );
+            lastCompletedTitle = entry.value.item.title;
           } else if (after == DownloadTaskStatus.failed) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  entry.value.errorMessage ?? 'Error al descargar la canción.',
-                ),
-                backgroundColor: const Color(0xFF7A2323),
+            failedMessages.add(
+              formatUserError(
+                entry.value.errorMessage ?? 'Error al descargar la canción.',
+                maxLength: 90,
               ),
             );
           }
+        }
+
+        if (failedMessages.isNotEmpty) {
+          final message = failedMessages.length == 1
+              ? failedMessages.first
+              : '${failedMessages.length} descargas fallaron. Revisa tu conexión.';
+
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+              backgroundColor: const Color(0xFF262626),
+              content: Row(
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    color: Colors.redAccent,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      message,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        } else if (lastCompletedTitle != null) {
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 2),
+              content: Text(
+                'Descargada: $lastCompletedTitle',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          );
         }
       },
     );
@@ -280,6 +328,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               Text(
                 searchState.errorMessage!,
                 textAlign: TextAlign.center,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Color(0xFFB3B3B3)),
               ),
               const SizedBox(height: 12),

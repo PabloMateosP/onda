@@ -13,8 +13,13 @@ Future<void> main() async {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.pablo.onda.channel.audio',
       androidNotificationChannelName: 'Reproducción de Onda',
+      androidNotificationChannelDescription: 'Controles de reproducción de Onda',
+      androidNotificationIcon: 'drawable/ic_stat_onda',
       androidNotificationOngoing: true,
       androidStopForegroundOnPause: true,
+      androidNotificationClickStartsActivity: true,
+      androidResumeOnClick: true,
+      notificationColor: Color(0xFF1DB954),
     ),
   );
 

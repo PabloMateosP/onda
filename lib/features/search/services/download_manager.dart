@@ -1,3 +1,4 @@
+import '../../../core/utils/error_formatter.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -567,7 +568,7 @@ class DownloadManager extends Notifier<DownloadTaskMap> {
         _removeTask(item.videoId);
         return;
       }
-      await _recordFailure(db, item, downloadRowId, e.toString(), retries);
+      await _recordFailure(db, item, downloadRowId, formatUserError(e), retries);
     }
   }
 
@@ -687,9 +688,10 @@ class DownloadManager extends Notifier<DownloadTaskMap> {
     AppDatabase db,
     SearchResultItem item,
     int? downloadRowId,
-    String message,
+    String rawMessage,
     int retries,
   ) async {
+    final message = formatUserError(rawMessage);
     await (db.update(db.tracks)
           ..where(
             (t) => t.id.equals(item.videoId) & t.status.isNotValue('completed'),

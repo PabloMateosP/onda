@@ -1,3 +1,4 @@
+import '../../core/utils/error_formatter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -83,7 +84,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('No se pudo importar: $e'),
+          content: Text('No se pudo importar: ${formatUserError(e, maxLength: 90)}', maxLines: 2, overflow: TextOverflow.ellipsis),
           backgroundColor: const Color(0xFF7A2323),
         ),
       );

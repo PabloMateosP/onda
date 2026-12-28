@@ -1,3 +1,5 @@
+import 'widgets/sleep_timer_sheet.dart';
+import 'widgets/audio_effects_sheet.dart';
 import 'widgets/queue_sheet.dart';
 import 'dart:io';
 
@@ -69,22 +71,32 @@ class _NowPlayingPageState extends ConsumerState<NowPlayingPage> {
         title: const Column(
           children: [
             Text(
-              'REPRODUCIENDO DESDE BIBLIOTECA',
+              'DESDE BIBLIOTECA',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10,
                 letterSpacing: 0.8,
                 color: Color(0xFFB3B3B3),
               ),
             ),
             SizedBox(height: 2),
             Text(
-              'Onda · Sin conexión',
+              'Onda · Offline',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
           ],
         ),
         centerTitle: true,
         actions: [
+          const SleepTimerButton(),
+          IconButton(
+            tooltip: 'Ecualizador y volumen',
+            onPressed: () => showAudioEffectsSheet(context),
+            icon: const Icon(Icons.tune_rounded),
+          ),
           IconButton(
             tooltip: 'Ver cola',
             onPressed: () => showOndaQueueSheet(context),

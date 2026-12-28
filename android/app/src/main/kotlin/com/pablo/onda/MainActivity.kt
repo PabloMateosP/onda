@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import com.pablo.onda.export.ExportChannel
 import com.pablo.onda.extractor.NewPipeExtractorChannel
 import com.pablo.onda.storage.DiskSpaceChannel
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -15,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
     private var extractorHandler: NewPipeExtractorChannel? = null
+    private var exportHandler: ExportChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,11 +41,30 @@ class MainActivity : AudioServiceActivity() {
             "com.pablo.onda/storage",
         )
         storageChannel.setMethodCallHandler(DiskSpaceChannel(applicationContext))
+
+        val exportChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.pablo.onda/export",
+        )
+        val exporter = ExportChannel(this)
+        exportHandler = exporter
+        exportChannel.setMethodCallHandler(exporter)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (exportHandler?.handleActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         extractorHandler?.dispose()
         extractorHandler = null
+        exportHandler?.dispose()
+        exportHandler = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

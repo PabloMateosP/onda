@@ -5,16 +5,62 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../../core/settings/app_settings.dart';
+
+enum SleepTimerMode { off, countdown, endOfTrack }
+
+class SleepTimerState {
+  const SleepTimerState({
+    required this.mode,
+    this.deadline,
+  });
+
+  const SleepTimerState.off() : this(mode: SleepTimerMode.off);
+
+  final SleepTimerMode mode;
+  final DateTime? deadline;
+
+  bool get isActive => mode != SleepTimerMode.off;
+}
+
 class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   OndaAudioHandler() {
     _init();
   }
 
-  final AudioPlayer _player = AudioPlayer();
+  final AppSettings _settings = AppSettings();
+  final AndroidEqualizer _equalizer = AndroidEqualizer();
+  final AndroidLoudnessEnhancer _loudnessEnhancer = AndroidLoudnessEnhancer();
+
+  late final AudioPlayer _player = AudioPlayer(
+    audioPipeline: AudioPipeline(
+      androidAudioEffects: [
+        _equalizer,
+        _loudnessEnhancer,
+      ],
+    ),
+  );
+
   final List<StreamSubscription<Object?>> _subscriptions = [];
+  final StreamController<SleepTimerState> _sleepController =
+      StreamController<SleepTimerState>.broadcast();
+
+  SleepTimerState _sleepState = const SleepTimerState.off();
+  Timer? _sleepTimer;
+  String? _sleepTargetTrackId;
+  bool _suppressEndOfTrackPause = false;
+
+  List<double> _pendingEqGains = const <double>[];
+  bool _eqBandsApplied = false;
 
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration?> get durationStream => _player.durationStream;
+
+  AndroidEqualizer get equalizer => _equalizer;
+  AndroidLoudnessEnhancer get loudnessEnhancer => _loudnessEnhancer;
+
+  SleepTimerState get sleepTimerState => _sleepState;
+  Stream<SleepTimerState> get sleepTimerStream => _sleepController.stream;
 
   void _init() {
     unawaited(() async {
@@ -22,12 +68,21 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       await session.configure(const AudioSessionConfiguration.music());
     }());
 
+    unawaited(_loadSavedAudioEffects());
+
     _subscriptions.add(
       _player.playbackEventStream.listen(_broadcastState),
     );
 
     _subscriptions.add(
-      _player.playerStateStream.listen((_) {
+      _player.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.ready) {
+          unawaited(_applyPendingEqBandsIfNeeded());
+        }
+        if (_sleepState.mode == SleepTimerMode.endOfTrack &&
+            state.processingState == ProcessingState.completed) {
+          unawaited(_triggerSleepPause());
+        }
         _broadcastState(_player.playbackEvent);
       }),
     );
@@ -81,6 +136,154 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     );
   }
 
+  Future<void> _loadSavedAudioEffects() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final loudnessEnabled = await _settings.getLoudnessEnabled();
+      final loudnessGainDb = await _settings.getLoudnessGainDb();
+      final eqEnabled = await _settings.getEqualizerEnabled();
+      final eqGains = await _settings.getEqualizerBandGains();
+
+      _pendingEqGains = eqGains;
+      await _loudnessEnhancer.setTargetGain(loudnessGainDb);
+      await _loudnessEnhancer.setEnabled(loudnessEnabled);
+      await _equalizer.setEnabled(eqEnabled);
+    } catch (_) {}
+  }
+
+  Future<void> _applyPendingEqBandsIfNeeded() async {
+    if (!Platform.isAndroid || _eqBandsApplied || _pendingEqGains.isEmpty) {
+      return;
+    }
+    _eqBandsApplied = true;
+    try {
+      final params = await _equalizer.parameters
+          .timeout(const Duration(seconds: 2));
+      for (var i = 0;
+          i < params.bands.length && i < _pendingEqGains.length;
+          i++) {
+        final clamped = _pendingEqGains[i]
+            .clamp(params.minDecibels, params.maxDecibels)
+            .toDouble();
+        await params.bands[i].setGain(clamped);
+      }
+    } catch (_) {
+      _eqBandsApplied = false;
+    }
+  }
+
+  Future<void> setLoudnessEnabled(bool enabled) async {
+    await _settings.setLoudnessEnabled(enabled);
+    if (!Platform.isAndroid) return;
+    try {
+      await _loudnessEnhancer.setEnabled(enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setLoudnessGainDb(double gainDb) async {
+    final clamped = gainDb
+        .clamp(AppSettings.minLoudnessGainDb, AppSettings.maxLoudnessGainDb)
+        .toDouble();
+    await _settings.setLoudnessGainDb(clamped);
+    if (!Platform.isAndroid) return;
+    try {
+      await _loudnessEnhancer.setTargetGain(clamped);
+    } catch (_) {}
+  }
+
+  Future<void> setEqualizerEnabled(bool enabled) async {
+    await _settings.setEqualizerEnabled(enabled);
+    if (!Platform.isAndroid) return;
+    try {
+      await _equalizer.setEnabled(enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setEqualizerBandGain(int bandIndex, double gainDb) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final params = await _equalizer.parameters
+          .timeout(const Duration(seconds: 2));
+      if (bandIndex < 0 || bandIndex >= params.bands.length) return;
+      final clamped =
+          gainDb.clamp(params.minDecibels, params.maxDecibels).toDouble();
+      await params.bands[bandIndex].setGain(clamped);
+
+      final updated = [for (final band in params.bands) band.gain];
+      _pendingEqGains = updated;
+      _eqBandsApplied = true;
+      await _settings.setEqualizerBandGains(updated);
+    } catch (_) {}
+  }
+
+  Future<void> applyEqualizerGains(List<double> gainsDb) async {
+    if (!Platform.isAndroid || gainsDb.isEmpty) return;
+    try {
+      final params = await _equalizer.parameters
+          .timeout(const Duration(seconds: 2));
+      final updated = <double>[];
+      for (var i = 0; i < params.bands.length; i++) {
+        final raw = i < gainsDb.length ? gainsDb[i] : 0.0;
+        final clamped =
+            raw.clamp(params.minDecibels, params.maxDecibels).toDouble();
+        await params.bands[i].setGain(clamped);
+        updated.add(clamped);
+      }
+      _pendingEqGains = updated;
+      _eqBandsApplied = true;
+      await _settings.setEqualizerBandGains(updated);
+    } catch (_) {}
+  }
+
+  void setSleepTimer(Duration duration) {
+    if (duration <= Duration.zero) {
+      cancelSleepTimer();
+      return;
+    }
+    _sleepTimer?.cancel();
+    _sleepTargetTrackId = null;
+    _emitSleepState(
+      SleepTimerState(
+        mode: SleepTimerMode.countdown,
+        deadline: DateTime.now().add(duration),
+      ),
+    );
+    _sleepTimer = Timer(duration, () {
+      unawaited(_triggerSleepPause());
+    });
+  }
+
+  void setSleepAtEndOfTrack() {
+    final currentId = mediaItem.value?.id;
+    if (currentId == null) return;
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepTargetTrackId = currentId;
+    _emitSleepState(const SleepTimerState(mode: SleepTimerMode.endOfTrack));
+  }
+
+  void cancelSleepTimer() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepTargetTrackId = null;
+    if (_sleepState.isActive) {
+      _emitSleepState(const SleepTimerState.off());
+    }
+  }
+
+  void _emitSleepState(SleepTimerState next) {
+    _sleepState = next;
+    if (!_sleepController.isClosed) {
+      _sleepController.add(next);
+    }
+  }
+
+  Future<void> _triggerSleepPause() async {
+    cancelSleepTimer();
+    await _player.pause();
+    _broadcastState(_player.playbackEvent);
+  }
+
   void _syncCurrentMediaItem({Duration? durationOverride}) {
     final sourceTag = _player.sequenceState.currentSource?.tag;
     MediaItem? base;
@@ -115,7 +318,20 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       return;
     }
 
+    final prevId = current?.id;
     mediaItem.add(updated);
+
+    if (_sleepState.mode == SleepTimerMode.endOfTrack &&
+        prevId != null &&
+        prevId != updated.id) {
+      if (_suppressEndOfTrackPause) {
+        _sleepTargetTrackId = updated.id;
+      } else if (_sleepTargetTrackId != null &&
+          updated.id != _sleepTargetTrackId) {
+        cancelSleepTimer();
+        unawaited(_player.pause().then((_) => _player.seek(Duration.zero)));
+      }
+    }
   }
 
   Future<void> playQueue(
@@ -148,23 +364,29 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       throw StateError('No hay archivos de audio locales válidos en la cola.');
     }
 
-    queue.add(validItems);
-    mediaItem.add(validItems[mappedInitial]);
+    _suppressEndOfTrackPause = true;
+    try {
+      queue.add(validItems);
+      mediaItem.add(validItems[mappedInitial]);
 
-    await _player.setAudioSources(
-      sources,
-      initialIndex: mappedInitial,
-      initialPosition: Duration.zero,
-      preload: true,
-    );
+      await _player.setAudioSources(
+        sources,
+        initialIndex: mappedInitial,
+        initialPosition: Duration.zero,
+        preload: true,
+      );
 
-    if (_player.shuffleModeEnabled) {
-      await _player.shuffle();
+      if (_player.shuffleModeEnabled) {
+        await _player.shuffle();
+      }
+
+      await _player.play();
+      _syncCurrentMediaItem();
+      _broadcastState(_player.playbackEvent);
+      unawaited(_applyPendingEqBandsIfNeeded());
+    } finally {
+      _suppressEndOfTrackPause = false;
     }
-
-    await _player.play();
-    _syncCurrentMediaItem();
-    _broadcastState(_player.playbackEvent);
   }
 
   Future<void> moveQueueItem(int oldIndex, int newIndex) async {
@@ -238,6 +460,7 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> clearQueue() async {
+    cancelSleepTimer();
     await stop();
     await _player.clearAudioSources();
     queue.add(const []);
@@ -330,16 +553,21 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
 
   @override
   Future<void> skipToNext() async {
-    if (_player.hasNext) {
-      await _player.seekToNext();
-    } else if (_player.loopMode == LoopMode.all && queue.value.isNotEmpty) {
-      final firstIndex = _player.effectiveIndices.isNotEmpty
-          ? _player.effectiveIndices.first
-          : 0;
-      await _player.seek(Duration.zero, index: firstIndex);
+    _suppressEndOfTrackPause = true;
+    try {
+      if (_player.hasNext) {
+        await _player.seekToNext();
+      } else if (_player.loopMode == LoopMode.all && queue.value.isNotEmpty) {
+        final firstIndex = _player.effectiveIndices.isNotEmpty
+            ? _player.effectiveIndices.first
+            : 0;
+        await _player.seek(Duration.zero, index: firstIndex);
+      }
+      _syncCurrentMediaItem();
+      _broadcastState(_player.playbackEvent);
+    } finally {
+      _suppressEndOfTrackPause = false;
     }
-    _syncCurrentMediaItem();
-    _broadcastState(_player.playbackEvent);
   }
 
   @override
@@ -349,29 +577,39 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
       _broadcastState(_player.playbackEvent);
       return;
     }
-    if (_player.hasPrevious) {
-      await _player.seekToPrevious();
-    } else if (_player.loopMode == LoopMode.all && queue.value.isNotEmpty) {
-      final lastIndex = _player.effectiveIndices.isNotEmpty
-          ? _player.effectiveIndices.last
-          : queue.value.length - 1;
-      await _player.seek(Duration.zero, index: lastIndex);
-    } else {
-      await _player.seek(Duration.zero);
+    _suppressEndOfTrackPause = true;
+    try {
+      if (_player.hasPrevious) {
+        await _player.seekToPrevious();
+      } else if (_player.loopMode == LoopMode.all && queue.value.isNotEmpty) {
+        final lastIndex = _player.effectiveIndices.isNotEmpty
+            ? _player.effectiveIndices.last
+            : queue.value.length - 1;
+        await _player.seek(Duration.zero, index: lastIndex);
+      } else {
+        await _player.seek(Duration.zero);
+      }
+      _syncCurrentMediaItem();
+      _broadcastState(_player.playbackEvent);
+    } finally {
+      _suppressEndOfTrackPause = false;
     }
-    _syncCurrentMediaItem();
-    _broadcastState(_player.playbackEvent);
   }
 
   @override
   Future<void> skipToQueueItem(int index) async {
     if (index < 0 || index >= queue.value.length) return;
-    await _player.seek(Duration.zero, index: index);
-    if (!_player.playing) {
-      await _player.play();
+    _suppressEndOfTrackPause = true;
+    try {
+      await _player.seek(Duration.zero, index: index);
+      if (!_player.playing) {
+        await _player.play();
+      }
+      _syncCurrentMediaItem();
+      _broadcastState(_player.playbackEvent);
+    } finally {
+      _suppressEndOfTrackPause = false;
     }
-    _syncCurrentMediaItem();
-    _broadcastState(_player.playbackEvent);
   }
 
   @override
@@ -454,6 +692,8 @@ class OndaAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> dispose() async {
+    cancelSleepTimer();
+    await _sleepController.close();
     for (final sub in _subscriptions) {
       await sub.cancel();
     }

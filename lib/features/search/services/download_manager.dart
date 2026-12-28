@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -150,6 +151,19 @@ class DownloadManager extends Notifier<DownloadTaskMap> {
       return false;
     }
 
+    final settings = ref.read(appSettingsProvider);
+    if (await _isBlockedByWifiOnly(settings)) {
+      _setTask(
+        item.videoId,
+        DownloadTaskState(
+          item: item,
+          status: DownloadTaskStatus.failed,
+          errorMessage: 'Solo Wi-Fi activo. Conéctate a Wi-Fi para descargar.',
+        ),
+      );
+      return false;
+    }
+
     _pendingQueue.add(
       _QueuedDownload(item: item, targetPlaylistId: targetPlaylistId),
     );
@@ -159,6 +173,15 @@ class DownloadManager extends Notifier<DownloadTaskMap> {
     );
     unawaited(_processQueue());
     return true;
+  }
+
+
+  Future<bool> _isBlockedByWifiOnly(AppSettings settings) async {
+    final wifiOnly = await settings.getWifiOnlyDownloads();
+    if (!wifiOnly) return false;
+    final results = await Connectivity().checkConnectivity();
+    return !results.contains(ConnectivityResult.wifi) &&
+        !results.contains(ConnectivityResult.ethernet);
   }
 
   void cancel(String videoId) {
@@ -213,6 +236,18 @@ class DownloadManager extends Notifier<DownloadTaskMap> {
     final storage = ref.read(storageManagerProvider);
     final settings = ref.read(appSettingsProvider);
     final queryClient = ref.read(newPipeQueryClientProvider);
+
+    if (await _isBlockedByWifiOnly(settings)) {
+      _setTask(
+        item.videoId,
+        DownloadTaskState(
+          item: item,
+          status: DownloadTaskStatus.failed,
+          errorMessage: 'Solo Wi-Fi activo. Conéctate a Wi-Fi para descargar.',
+        ),
+      );
+      return;
+    }
 
     await storage.ensureDirectories();
     final tmpDir = await storage.getTempDir();

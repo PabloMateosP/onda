@@ -5,8 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/di/providers.dart';
 import '../../core/settings/app_settings.dart';
 import '../../core/storage/storage_manager.dart';
+import '../../core/utils/error_formatter.dart';
 import '../player/player_providers.dart';
+import '../player/widgets/audio_effects_sheet.dart';
 import '../search/search_providers.dart';
+import 'backup_export_service.dart';
 import 'maintenance_service.dart';
 
 class DiagnosticsPage extends ConsumerStatefulWidget {
@@ -29,6 +32,37 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     ]);
   }
 
+  Future<T> _runWithProgress<T>(String label, Future<T> Function() action) async {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1E1E1E),
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+              const SizedBox(width: 16),
+              Expanded(child: Text(label)),
+            ],
+          ),
+        ),
+      ),
+    );
+    try {
+      return await action();
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+  }
+
   Future<void> _saveLimitGb(int gb) async {
     setState(() => _draftLimitGb = gb);
     await ref.read(appSettingsProvider).setStorageLimitGb(gb);
@@ -41,6 +75,21 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     );
   }
 
+  Future<void> _setWifiOnly(bool enabled) async {
+    await ref.read(appSettingsProvider).setWifiOnlyDownloads(enabled);
+    ref.invalidate(foundationDiagnosticsProvider);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          enabled
+              ? 'Descargas limitadas a Wi-Fi.'
+              : 'Descargas permitidas con Wi-Fi o datos móviles.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _setCodec(String codec) async {
     await ref.read(appSettingsProvider).setPreferredCodec(codec);
     ref.invalidate(foundationDiagnosticsProvider);
@@ -48,6 +97,255 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Códec preferido: ${codec.toUpperCase()}'),
+      ),
+    );
+  }
+
+  Future<void> _importAudio({required bool folder}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final service = ref.read(backupExportServiceProvider);
+      final res = await _runWithProgress(
+        folder
+            ? 'Importando canciones de la carpeta...\nNo cierres Onda hasta que termine.'
+            : 'Importando canciones seleccionadas...\nNo cierres Onda hasta que termine.',
+        () => folder ? service.importAudioFolder() : service.importAudioFiles(),
+      );
+      if (!mounted) return;
+      if (res == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Importación cancelada.')),
+        );
+        return;
+      }
+      ref.invalidate(foundationDiagnosticsProvider);
+      ref.invalidate(storageBreakdownProvider);
+
+      final parts = <String>[
+        '${res.imported} importadas',
+        if (res.linkedToPlaylists > 0)
+          '${res.linkedToPlaylists} enlazadas a playlists',
+        if (res.skipped > 0) '${res.skipped} omitidas o duplicadas',
+        if (res.failed > 0) '${res.failed} fallaron',
+      ];
+      if (res.failed > 0 && res.lastError != null && res.lastError!.isNotEmpty) {
+        await _showErrorDialog(
+          'Importación incompleta (${parts.join(' · ')})',
+          res.lastError!,
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 4),
+            content: Text(parts.join(' · ')),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      await _showErrorDialog('No se pudo importar', e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _createFullBackupZip() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _runWithProgress(
+        'Creando copia completa (.zip)...\nNo cierres Onda hasta que termine.',
+        () => ref.read(backupExportServiceProvider).createFullBackupZip(),
+      );
+      if (!mounted) return;
+      if (!res.saved) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Copia cancelada.')),
+        );
+        return;
+      }
+      final extra = res.missingFiles > 0
+          ? ' · ${res.missingFiles} archivo(s) no encontrados'
+          : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 4),
+          content: Text(
+            'Copia completa guardada: ${res.filesAdded} archivo(s) '
+            '(${StorageManager.formatBytes(res.bytesWritten)})$extra.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await _showErrorDialog(
+        'No se pudo crear la copia completa',
+        e.toString(),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restoreFullBackupZip() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _runWithProgress(
+        'Restaurando canciones y playlists...\nNo cierres Onda hasta que termine.',
+        () => ref.read(backupExportServiceProvider).restoreFullBackupZip(),
+      );
+      if (!mounted) return;
+      if (res == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Restauración cancelada.')),
+        );
+        return;
+      }
+      ref.invalidate(foundationDiagnosticsProvider);
+      ref.invalidate(storageBreakdownProvider);
+      final missingNote = res.missingAudio > 0
+          ? ' · ${res.missingAudio} pista(s) sin audio en el ZIP'
+          : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 5),
+          content: Text(
+            'Restauradas ${res.tracksRestored} canciones · '
+            '${res.playlistsImported} listas nuevas / ${res.playlistsUpdated} actualizadas'
+            '${res.pendingAdded > 0 ? ' · ${res.pendingAdded} pendientes' : ''}'
+            '$missingNote.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      await _showErrorDialog(
+        'No se pudo restaurar la copia completa',
+        e.toString(),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportTracks() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _runWithProgress(
+        'Exportando canciones...',
+        () => ref.read(backupExportServiceProvider).exportAllTracks(),
+      );
+      if (!mounted) return;
+      final parts = <String>[
+        '${res.exported} exportadas',
+        if (res.skipped > 0) '${res.skipped} ya existían',
+        if (res.failed > 0) '${res.failed} fallaron',
+      ];
+      if (res.failed > 0 && res.lastError != null && res.lastError!.isNotEmpty) {
+        await _showErrorDialog(
+          'Exportación incompleta (${parts.join(' · ')})',
+          'Destino: ${res.directory}\n\nDetalle del último error:\n${res.lastError}',
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 4),
+            content: Text('${parts.join(' · ')} → ${res.directory}'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      await _showErrorDialog('No se pudo exportar', e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveBackupJson() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final saved =
+          await ref.read(backupExportServiceProvider).exportPlaylistsBackup();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved
+                ? 'Estructura de playlists guardada (JSON).'
+                : 'Guardado cancelado.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo guardar el JSON: ${formatUserError(e)}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restoreBackupJson() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res =
+          await ref.read(backupExportServiceProvider).importPlaylistsBackup();
+      if (!mounted) return;
+      if (res == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Restauración cancelada.')),
+        );
+        return;
+      }
+      ref.invalidate(foundationDiagnosticsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Restauradas ${res.playlistsImported} nuevas / ${res.playlistsUpdated} actualizadas · '
+            '${res.tracksLinkedLocal} locales enlazadas · ${res.pendingAdded} pendientes para descargar',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo restaurar el JSON: ${formatUserError(e)}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showErrorDialog(String title, String details) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E1E1E),
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            details,
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cerrar'),
+          ),
+        ],
       ),
     );
   }
@@ -183,7 +481,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Error al vaciar descargas: $e'),
+          content: Text('Error al vaciar descargas: ${formatUserError(e)}'),
           backgroundColor: const Color(0xFF7A2323),
         ),
       );
@@ -462,8 +760,132 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                           _busy ? null : (sel) => _setCodec(sel.first),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.wifi_rounded),
+                    title: const Text('Solo descargar con Wi-Fi'),
+                    subtitle: const Text(
+                      'Evita gastar datos móviles al descargar canciones o playlists.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: value.wifiOnlyDownloads,
+                    onChanged: _busy ? null : _setWifiOnly,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.tune_rounded),
+                    title: const Text('Ecualizador y refuerzo de volumen'),
+                    subtitle: const Text(
+                      'Nivela pistas flojas y ajusta las bandas de audio de Android.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => showAudioEffectsSheet(context),
+                  ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const _SectionHeader('Copia de seguridad y exportación'),
+          Card(
+            color: const Color(0xFF1E1E1E),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(
+                    Icons.drive_file_move_rounded,
+                    color: Color(0xFF1DB954),
+                  ),
+                  title: const Text('Exportar canciones sueltas (.webm / audio)'),
+                  subtitle: Text(
+                    trackCount == 0
+                        ? 'No hay canciones descargadas para exportar'
+                        : 'Guarda cada archivo por separado en Music/Onda o Download/Onda.',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  enabled: !_busy && trackCount > 0,
+                  onTap: _exportTracks,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(
+                    Icons.library_add_rounded,
+                    color: Color(0xFF1DB954),
+                  ),
+                  title: const Text('Importar canciones sueltas (archivos)'),
+                  subtitle: const Text(
+                    'Selecciona uno o varios archivos .webm, .opus, .m4a o .mp3.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  enabled: !_busy,
+                  onTap: () => _importAudio(folder: false),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(
+                    Icons.create_new_folder_rounded,
+                    color: Color(0xFF1DB954),
+                  ),
+                  title: const Text('Importar carpeta de canciones'),
+                  subtitle: const Text(
+                    'Elige la carpeta Download/Onda o Music/Onda para importar todo de golpe.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  enabled: !_busy,
+                  onTap: () => _importAudio(folder: true),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.save_alt_rounded),
+                  title: const Text('Guardar estructura de playlists (JSON)'),
+                  subtitle: const Text(
+                    'Guarda tus listas y enlaces de YouTube en un archivo ligero.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  enabled: !_busy,
+                  onTap: _saveBackupJson,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.restore_page_rounded),
+                  title: const Text('Restaurar playlists desde JSON'),
+                  subtitle: const Text(
+                    'Recupera las listas y enlaza automáticamente tus audios importados.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  enabled: !_busy,
+                  onTap: _restoreBackupJson,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.folder_zip_rounded),
+                  title: const Text('Guardar copia completa (.zip, opcional)'),
+                  subtitle: Text(
+                    trackCount == 0
+                        ? 'Empaqueta tus playlists en un solo archivo.'
+                        : 'Empaqueta las $trackCount canciones, portadas y playlists juntas.',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  enabled: !_busy,
+                  onTap: _createFullBackupZip,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.settings_backup_restore_rounded),
+                  title: const Text('Restaurar copia completa (.zip, opcional)'),
+                  subtitle: const Text(
+                    'Recupera audios, portadas y playlists desde un .zip de Onda.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  enabled: !_busy,
+                  onTap: _restoreFullBackupZip,
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 20),

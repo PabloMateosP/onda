@@ -14,6 +14,7 @@ class FoundationDiagnostics {
     required this.preferredCodec,
     required this.storageSnapshot,
     required this.legacyPocFileSizeBytes,
+    this.wifiOnlyDownloads = false,
   });
 
   final String journalMode;
@@ -22,6 +23,7 @@ class FoundationDiagnostics {
   final String preferredCodec;
   final StorageSnapshot storageSnapshot;
   final int? legacyPocFileSizeBytes;
+  final bool wifiOnlyDownloads;
 }
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
@@ -53,6 +55,7 @@ final foundationDiagnosticsProvider =
   final counts = await db.getTableCounts();
   final limitGb = await settings.getStorageLimitGb();
   final codec = await settings.getPreferredCodec();
+  final wifiOnly = await settings.getWifiOnlyDownloads();
   final pocSize = await storage.getLegacyPocFileSizeBytes();
 
   return FoundationDiagnostics(
@@ -62,5 +65,6 @@ final foundationDiagnosticsProvider =
     preferredCodec: codec,
     storageSnapshot: snapshot,
     legacyPocFileSizeBytes: pocSize,
+    wifiOnlyDownloads: wifiOnly,
   );
 });
